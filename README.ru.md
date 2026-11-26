@@ -30,7 +30,7 @@ brew install --cask alexandryasukaitisss-cmd/tap/ambientdisplay
 
 ### Прямое скачивание
 
-Скачайте `AmbientDisplay-0.1.0-macos-arm64.zip` из [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/ambient-display-macos/releases), распакуйте и перенесите `AmbientDisplay.app` в `/Applications`.
+Скачайте `AmbientDisplay-0.2.0-macos-arm64.zip` из [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/ambient-display-macos/releases), распакуйте и перенесите `AmbientDisplay.app` в `/Applications`.
 
 > [!NOTE]
 > **Первый запуск на macOS (без платной нотаризации Apple):** Готовые сборки подписаны ad-hoc, поэтому при первом запуске Gatekeeper покажет предупреждение *«Apple не удалось подтвердить, что файл «AmbientDisplay» не содержит вредоносного ПО»*. Чтобы открыть один раз:

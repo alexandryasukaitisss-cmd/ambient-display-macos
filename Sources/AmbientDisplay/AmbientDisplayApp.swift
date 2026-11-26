@@ -13,6 +13,7 @@ struct MenuBarStatusView: View {
 
 struct MenuContentView: View {
     @ObservedObject var controller: AmbientDisplayController
+    @ObservedObject var updater: GitHubCommitUpdater
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -21,6 +22,8 @@ struct MenuContentView: View {
             controls
             Divider()
             readings
+            Divider()
+            CommitUpdateRowView(updater: updater)
             Divider()
             footer
         }
@@ -177,6 +180,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct AmbientDisplayApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var controller: AmbientDisplayController
+    @StateObject private var updater = GitHubCommitUpdater(
+        repository: "alexandryasukaitisss-cmd/ambient-display-macos",
+        bundleName: "AmbientDisplay.app",
+        executableName: "AmbientDisplay"
+    )
 
     init() {
         let controller = AmbientDisplayController()
@@ -188,7 +196,7 @@ struct AmbientDisplayApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContentView(controller: controller)
+            MenuContentView(controller: controller, updater: updater)
         } label: {
             MenuBarStatusView(snapshot: controller.snapshot)
         }

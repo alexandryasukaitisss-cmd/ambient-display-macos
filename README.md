@@ -38,7 +38,7 @@ brew install --cask alexandryasukaitisss-cmd/tap/ambientdisplay
 
 ### Direct download
 
-Download `AmbientDisplay-0.1.0-macos-arm64.zip` from [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/ambient-display-macos/releases), unzip, and move `AmbientDisplay.app` into `/Applications`.
+Download `AmbientDisplay-0.2.0-macos-arm64.zip` from [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/ambient-display-macos/releases), unzip, and move `AmbientDisplay.app` into `/Applications`.
 
 > [!NOTE]
 > **First launch on macOS (not Apple-notarized):** Prebuilt releases are ad-hoc signed, so macOS Gatekeeper will show *"Apple could not verify 'AmbientDisplay' is free of malware"* on first launch. To open it once:
