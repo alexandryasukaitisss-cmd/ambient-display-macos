@@ -38,9 +38,12 @@ brew install --cask alexandryasukaitisss-cmd/tap/ambientdisplay
 
 ### Direct download
 
-Download `AmbientDisplay-0.1.0-macos-arm64.zip` from [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/ambient-display-macos/releases) and move `AmbientDisplay.app` into `/Applications`.
+Download `AmbientDisplay-0.1.0-macos-arm64.zip` from [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/ambient-display-macos/releases), unzip, and move `AmbientDisplay.app` into `/Applications`.
 
-> Because the release binary is ad-hoc signed rather than Apple-notarized, macOS Gatekeeper may ask you to allow it via **Right-click → Open** or `xattr -dr com.apple.quarantine /Applications/AmbientDisplay.app`.
+> [!NOTE]
+> **First launch on macOS (not Apple-notarized):** Prebuilt releases are ad-hoc signed, so macOS Gatekeeper will show *"Apple could not verify 'AmbientDisplay' is free of malware"* on first launch. To open it once:
+> - **Without Terminal:** click **Done** (not *Move to Trash*), open **System Settings → Privacy & Security**, scroll down to **Security**, and click **Open Anyway**.
+> - **Or via Terminal:** `xattr -dr com.apple.quarantine /Applications/AmbientDisplay.app`
 
 ### Build from source (Swift 6)
 
