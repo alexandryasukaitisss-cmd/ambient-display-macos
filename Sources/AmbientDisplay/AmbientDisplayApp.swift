@@ -16,7 +16,7 @@ struct MenuContentView: View {
     @ObservedObject var updater: GitHubCommitUpdater
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             header
             Divider()
             controls
@@ -27,14 +27,14 @@ struct MenuContentView: View {
             Divider()
             footer
         }
-        .padding(16)
-        .frame(width: 320)
+        .padding(14)
+        .frame(width: 336)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
             Image(systemName: controller.snapshot.menuSymbol)
-                .font(.title2)
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(controller.settings.enabled ? .blue : .secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Ambient Display")
@@ -42,6 +42,7 @@ struct MenuContentView: View {
                 Text(controller.snapshot.statusMessage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             Spacer()
             Toggle("", isOn: Binding(
@@ -61,35 +62,25 @@ struct MenuContentView: View {
                     set: { controller.settings.displayName = $0 }
                 ))
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 155)
+                .frame(width: 165)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Sensitivity")
-                    Spacer()
-                    Text("\(Int(controller.settings.maxDelta))")
-                        .foregroundStyle(.secondary)
-                }
-                Slider(value: $controller.settings.maxDelta, in: 4...20, step: 1)
-            }
+            sliderRow(
+                title: "Sensitivity",
+                value: $controller.settings.maxDelta,
+                range: 4...20,
+                unit: ""
+            )
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Sample Interval")
-                    Spacer()
-                    Text("\(Int(controller.settings.sampleInterval))s")
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { controller.settings.sampleInterval },
-                        set: { controller.updateSampleInterval($0) }
-                    ),
-                    in: 5...30,
-                    step: 1
-                )
-            }
+            sliderRow(
+                title: "Sample Interval",
+                value: Binding(
+                    get: { controller.settings.sampleInterval },
+                    set: { controller.updateSampleInterval($0) }
+                ),
+                range: 5...30,
+                unit: "s"
+            )
 
             Toggle("Color temp estimate", isOn: $controller.settings.applyColorTemperature)
                 .help("Experimental. BetterDisplay Pro may be required for software color temperature.")
@@ -100,21 +91,106 @@ struct MenuContentView: View {
             Button("Recalibrate base") {
                 controller.recalibrate()
             }
+            .controlSize(.small)
+        }
+    }
+
+    private func sliderRow(
+        title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Int>,
+        unit: String
+    ) -> some View {
+        let intBinding = Binding<Int>(
+            get: { Int(value.wrappedValue.rounded()) },
+            set: { parsed in
+                let clamped = min(max(parsed, range.lowerBound), range.upperBound)
+                value.wrappedValue = Double(clamped)
+            }
+        )
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.callout)
+                Spacer()
+                TextField(title, value: intBinding, format: .number.grouping(.never))
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .frame(width: 44)
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Slider(
+                value: value,
+                in: Double(range.lowerBound)...Double(range.upperBound),
+                step: 1
+            )
         }
     }
 
     private var readings: some View {
         VStack(alignment: .leading, spacing: 8) {
-            reading("Ambient", "\(Int((controller.snapshot.sample.luminance * 100).rounded()))%")
-            reading("Estimated CCT", "\(controller.snapshot.sample.estimatedKelvin)K")
-            reading("Base", percent(controller.snapshot.baseBrightness))
-            reading("Current", percent(controller.snapshot.currentBrightness))
-            reading("Target", percent(controller.snapshot.targetBrightness))
-            reading("HDR", hdrLabel)
-            reading("Camera", cameraLabel)
-            reading("Display", displayLabel)
+            HStack(spacing: 0) {
+                metricCell("Ambient", "\(Int((controller.snapshot.sample.luminance * 100).rounded()))%")
+                Divider().frame(height: 30)
+                metricCell("CCT", "\(controller.snapshot.sample.estimatedKelvin)K")
+                Divider().frame(height: 30)
+                metricCell("Base", percent(controller.snapshot.baseBrightness))
+                Divider().frame(height: 30)
+                metricCell("Current", percent(controller.snapshot.currentBrightness))
+                Divider().frame(height: 30)
+                metricCell("Target", percent(controller.snapshot.targetBrightness))
+            }
+            .padding(.vertical, 6)
+            .background(
+                Color.primary.opacity(0.04),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+            )
+
+            HStack(spacing: 10) {
+                statusItem("HDR", hdrLabel, ready: controller.snapshot.hdrEnabled == true)
+                Spacer(minLength: 4)
+                statusItem("Cam", cameraLabel, ready: controller.snapshot.cameraStatus == .ready)
+                Spacer(minLength: 4)
+                statusItem("DDC", displayLabel, ready: controller.snapshot.displayStatus == .ready)
+            }
+            .font(.caption.monospacedDigit())
         }
-        .font(.callout)
+    }
+
+    private func metricCell(_ title: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.callout.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func statusItem(_ title: String, _ value: String, ready: Bool) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(ready ? Color.green : Color.secondary.opacity(0.5))
+                .frame(width: 6, height: 6)
+            Text("\(title):")
+                .foregroundStyle(.secondary)
+            Text(value)
+                .fontWeight(.medium)
+                .foregroundStyle(.primary)
+        }
     }
 
     private var footer: some View {
@@ -126,16 +202,6 @@ struct MenuContentView: View {
             Text("BetterDisplay DDC")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-        }
-    }
-
-    private func reading(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
         }
     }
 
