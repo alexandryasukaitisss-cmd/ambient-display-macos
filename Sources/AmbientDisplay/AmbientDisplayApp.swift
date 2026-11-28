@@ -51,6 +51,7 @@ struct MenuContentView: View {
             ))
             .labelsHidden()
             .toggleStyle(.switch)
+            .accessibilityLabel("Ambient display enabled")
         }
     }
 
@@ -91,7 +92,7 @@ struct MenuContentView: View {
             Button("Recalibrate base") {
                 controller.recalibrate()
             }
-            .controlSize(.small)
+            .frame(minHeight: 28)
         }
     }
 
@@ -155,11 +156,11 @@ struct MenuContentView: View {
                     .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
             )
 
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 statusItem("HDR", hdrLabel, ready: controller.snapshot.hdrEnabled == true)
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
                 statusItem("Cam", cameraLabel, ready: controller.snapshot.cameraStatus == .ready)
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
                 statusItem("DDC", displayLabel, ready: controller.snapshot.displayStatus == .ready)
             }
             .font(.caption.monospacedDigit())
@@ -185,11 +186,13 @@ struct MenuContentView: View {
             Circle()
                 .fill(ready ? Color.green : Color.secondary.opacity(0.5))
                 .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
             Text("\(title):")
                 .foregroundStyle(.secondary)
             Text(value)
                 .fontWeight(.medium)
                 .foregroundStyle(.primary)
+                .lineLimit(1)
         }
     }
 
