@@ -107,7 +107,7 @@ struct MenuContentView: View {
                 Text(title)
                     .font(.callout)
                 Spacer()
-                NumericField(value: value, range: range, width: 44)
+                NumericField(value: value, range: range, width: 44, label: title)
                 if !unit.isEmpty {
                     Text(unit)
                         .font(.caption.monospacedDigit())
@@ -119,6 +119,8 @@ struct MenuContentView: View {
                 in: Double(range.lowerBound)...Double(range.upperBound),
                 step: 1
             )
+            .accessibilityLabel(title)
+            .accessibilityValue("\(Int(value.wrappedValue.rounded()))\(unit)")
         }
     }
 
@@ -268,13 +270,15 @@ private struct NumericField: View {
     @Binding var value: Double
     let range: ClosedRange<Int>
     let width: CGFloat
+    let label: String
     @State private var text: String
     @FocusState private var focused: Bool
 
-    init(value: Binding<Double>, range: ClosedRange<Int>, width: CGFloat) {
+    init(value: Binding<Double>, range: ClosedRange<Int>, width: CGFloat, label: String) {
         _value = value
         self.range = range
         self.width = width
+        self.label = label
         _text = State(initialValue: String(Int(value.wrappedValue.rounded())))
     }
 
@@ -285,6 +289,7 @@ private struct NumericField: View {
             .monospacedDigit()
             .frame(width: width)
             .focused($focused)
+            .accessibilityLabel(label)
             .onSubmit(commit)
             .onChange(of: focused) { _, isFocused in if !isFocused { commit() } }
             .onChange(of: value) { _, newValue in if !focused { text = String(Int(newValue.rounded())) } }
