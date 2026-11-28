@@ -102,23 +102,12 @@ struct MenuContentView: View {
         range: ClosedRange<Int>,
         unit: String
     ) -> some View {
-        let intBinding = Binding<Int>(
-            get: { Int(value.wrappedValue.rounded()) },
-            set: { parsed in
-                let clamped = min(max(parsed, range.lowerBound), range.upperBound)
-                value.wrappedValue = Double(clamped)
-            }
-        )
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.callout)
                 Spacer()
-                TextField(title, value: intBinding, format: .number.grouping(.never))
-                    .textFieldStyle(.roundedBorder)
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    .frame(width: 44)
+                NumericField(value: value, range: range, width: 44)
                 if !unit.isEmpty {
                     Text(unit)
                         .font(.caption.monospacedDigit())
@@ -270,5 +259,41 @@ struct AmbientDisplayApp: App {
             MenuBarStatusView(snapshot: controller.snapshot)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// Commits a typed value on submit or focus loss, so a partially typed number is never clamped
+/// mid-entry.
+private struct NumericField: View {
+    @Binding var value: Double
+    let range: ClosedRange<Int>
+    let width: CGFloat
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(value: Binding<Double>, range: ClosedRange<Int>, width: CGFloat) {
+        _value = value
+        self.range = range
+        self.width = width
+        _text = State(initialValue: String(Int(value.wrappedValue.rounded())))
+    }
+
+    var body: some View {
+        TextField("", text: $text)
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.trailing)
+            .monospacedDigit()
+            .frame(width: width)
+            .focused($focused)
+            .onSubmit(commit)
+            .onChange(of: focused) { _, isFocused in if !isFocused { commit() } }
+            .onChange(of: value) { _, newValue in if !focused { text = String(Int(newValue.rounded())) } }
+    }
+
+    private func commit() {
+        let parsed = Int(text.trimmingCharacters(in: .whitespaces)) ?? Int(value.rounded())
+        let clamped = min(max(parsed, range.lowerBound), range.upperBound)
+        value = Double(clamped)
+        text = String(clamped)
     }
 }
