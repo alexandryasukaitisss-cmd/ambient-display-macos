@@ -14,6 +14,7 @@ struct MenuBarStatusView: View {
 struct MenuContentView: View {
     @ObservedObject var controller: AmbientDisplayController
     @ObservedObject var updater: GitHubCommitUpdater
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguage = AppLanguage.system.rawValue
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -28,7 +29,8 @@ struct MenuContentView: View {
             footer
         }
         .padding(14)
-        .frame(width: 336)
+        .frame(width: 344)
+        .id(appLanguage)
     }
 
     private var header: some View {
@@ -39,7 +41,7 @@ struct MenuContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Ambient Display")
                     .font(.headline)
-                Text(controller.snapshot.statusMessage)
+                Text(localizedStatusMessage(controller.snapshot.statusMessage))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -51,14 +53,14 @@ struct MenuContentView: View {
             ))
             .labelsHidden()
             .toggleStyle(.switch)
-            .accessibilityLabel("Ambient display enabled")
+            .accessibilityLabel(L("Ambient display enabled", "Автояркость включена"))
         }
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LabeledContent("Display") {
-                TextField("Auto (External)", text: Binding(
+            LabeledContent(L("Display", "Монитор")) {
+                TextField(L("Auto (External)", "Авто (внешний)"), text: Binding(
                     get: { controller.settings.displayName },
                     set: { controller.settings.displayName = $0 }
                 ))
@@ -67,32 +69,44 @@ struct MenuContentView: View {
             }
 
             sliderRow(
-                title: "Sensitivity",
+                title: L("Sensitivity", "Чувствительность"),
                 value: $controller.settings.maxDelta,
                 range: 4...20,
-                unit: ""
+                unit: "%"
             )
 
             sliderRow(
-                title: "Sample Interval",
+                title: L("Sample Interval", "Интервал опроса"),
                 value: Binding(
                     get: { controller.settings.sampleInterval },
                     set: { controller.updateSampleInterval($0) }
                 ),
                 range: 5...30,
-                unit: "s"
+                unit: L("s", "с")
             )
 
-            Toggle("Color temp estimate", isOn: $controller.settings.applyColorTemperature)
-                .help("Experimental. BetterDisplay Pro may be required for software color temperature.")
+            Toggle(L("Color temp estimate", "Оценка цветовой температуры"), isOn: $controller.settings.applyColorTemperature)
+                .help(L("Experimental. BetterDisplay Pro may be required for software color temperature.", "Экспериментально. Для программной цветовой температуры может потребоваться BetterDisplay Pro."))
 
-            Toggle("HDR in direct sun", isOn: $controller.settings.allowHDRInBrightLight)
-                .help("Optional. Requires a BetterDisplay-supported HDR monitor; turns off outside very bright daytime light.")
+            Toggle(L("HDR in direct sun", "HDR при ярком солнце"), isOn: $controller.settings.allowHDRInBrightLight)
+                .help(L("Optional. Requires a BetterDisplay-supported HDR monitor; turns off outside very bright daytime light.", "Опционально. Требуется HDR-монитор с поддержкой BetterDisplay; отключается вне яркого дневного света."))
 
-            Button("Recalibrate base") {
-                controller.recalibrate()
+            HStack(spacing: 8) {
+                Button(L("Recalibrate base", "Перекалибровать базу")) {
+                    controller.recalibrate()
+                }
+                .controlSize(.small)
+                Spacer()
+                Picker(L("Language", "Язык"), selection: $appLanguage) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.title).tag(lang.rawValue)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 112)
+                .accessibilityLabel(L("Language", "Язык интерфейса"))
             }
-            .frame(minHeight: 28)
         }
     }
 
@@ -102,7 +116,7 @@ struct MenuContentView: View {
         range: ClosedRange<Int>,
         unit: String
     ) -> some View {
-        return VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.callout)
@@ -127,15 +141,15 @@ struct MenuContentView: View {
     private var readings: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 0) {
-                metricCell("Ambient", "\(Int((controller.snapshot.sample.luminance * 100).rounded()))%")
+                metricCell(L("Ambient", "Свет"), "\(Int((controller.snapshot.sample.luminance * 100).rounded()))%")
                 Divider().frame(height: 30)
                 metricCell("CCT", "\(controller.snapshot.sample.estimatedKelvin)K")
                 Divider().frame(height: 30)
-                metricCell("Base", percent(controller.snapshot.baseBrightness))
+                metricCell(L("Base", "База"), percent(controller.snapshot.baseBrightness))
                 Divider().frame(height: 30)
-                metricCell("Current", percent(controller.snapshot.currentBrightness))
+                metricCell(L("Current", "Текущ."), percent(controller.snapshot.currentBrightness))
                 Divider().frame(height: 30)
-                metricCell("Target", percent(controller.snapshot.targetBrightness))
+                metricCell(L("Target", "Цель"), percent(controller.snapshot.targetBrightness))
             }
             .padding(.vertical, 6)
             .background(
@@ -150,7 +164,7 @@ struct MenuContentView: View {
             HStack(spacing: 6) {
                 statusItem("HDR", hdrLabel, ready: controller.snapshot.hdrEnabled == true)
                 Spacer(minLength: 2)
-                statusItem("Cam", cameraLabel, ready: controller.snapshot.cameraStatus == .ready)
+                statusItem(L("Cam", "Кам"), cameraLabel, ready: controller.snapshot.cameraStatus == .ready)
                 Spacer(minLength: 2)
                 statusItem("DDC", displayLabel, ready: controller.snapshot.displayStatus == .ready)
             }
@@ -189,9 +203,10 @@ struct MenuContentView: View {
 
     private var footer: some View {
         HStack {
-            Button("Quit") {
+            Button(L("Quit", "Выйти")) {
                 NSApplication.shared.terminate(nil)
             }
+            .controlSize(.small)
             Spacer()
             Text("BetterDisplay DDC")
                 .font(.caption)
@@ -199,34 +214,47 @@ struct MenuContentView: View {
         }
     }
 
+    private func localizedStatusMessage(_ raw: String) -> String {
+        guard AppLanguage.current.isRussian else { return raw }
+        switch raw {
+        case "Paused": return "На паузе"
+        case "Active": return "Активно"
+        case "Waiting for camera permission": return "Ожидание доступа к камере"
+        case "Camera access denied": return "Доступ к камере запрещён"
+        case "Camera unavailable": return "Камера недоступна"
+        case "Display unavailable": return "Монитор недоступен"
+        default: return raw
+        }
+    }
+
     private func percent(_ value: Int?) -> String {
-        guard let value else { return "n/a" }
+        guard let value else { return "—" }
         return "\(value)%"
     }
 
     private var cameraLabel: String {
         switch controller.snapshot.cameraStatus {
-        case .idle: return "idle"
-        case .requesting: return "asking"
-        case .ready: return "ready"
-        case .denied: return "denied"
-        case .failed: return "failed"
+        case .idle: return L("idle", "ждёт")
+        case .requesting: return L("asking", "запрос")
+        case .ready: return L("ready", "ок")
+        case .denied: return L("denied", "запрет")
+        case .failed: return L("failed", "ошибка")
         }
     }
 
     private var displayLabel: String {
         switch controller.snapshot.displayStatus {
-        case .unknown: return "unknown"
-        case .ready: return "ready"
-        case .unavailable: return "unavailable"
+        case .unknown: return L("unknown", "нет")
+        case .ready: return L("ready", "ок")
+        case .unavailable: return L("unavailable", "нет")
         }
     }
 
     private var hdrLabel: String {
-        guard controller.snapshot.hdrAvailable else { return "unavailable" }
-        guard controller.settings.allowHDRInBrightLight else { return "off" }
-        if controller.snapshot.hdrEnabled == true { return "on" }
-        return "armed"
+        guard controller.snapshot.hdrAvailable else { return L("unavailable", "нет") }
+        guard controller.settings.allowHDRInBrightLight else { return L("off", "выкл") }
+        if controller.snapshot.hdrEnabled == true { return L("on", "вкл") }
+        return L("armed", "готов")
     }
 }
 
