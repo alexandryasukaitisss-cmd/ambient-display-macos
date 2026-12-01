@@ -7,6 +7,8 @@ import Foundation
 final class AmbientDisplayController: ObservableObject {
     @Published var settings = AmbientSettings()
     @Published private(set) var snapshot = AppSnapshot()
+    @Published private(set) var isCalibratingGlare = false
+    @Published private(set) var glareTestError: String?
 
     private let camera = AmbientCameraSampler()
     private let betterDisplay = BetterDisplayClient()
@@ -17,6 +19,8 @@ final class AmbientDisplayController: ObservableObject {
     private var isSystemSleeping = false
     private var shouldResumeAfterWake = false
     private var samplingTask: Task<Void, Never>?
+    private var glareTask: Task<Void, Never>?
+    private var patchWindow: NSWindow?
     private var cancellables: Set<AnyCancellable> = []
 
     init() {
@@ -65,6 +69,128 @@ final class AmbientDisplayController: ObservableObject {
         }
     }
 
+    func resetGlareCalibration() {
+        settings.activeROI = .defaultCenter
+        settings.glareCalibration = nil
+        glareTestError = nil
+        smoothedLuminance = nil
+    }
+
+    /// Runs the "Does the screen see itself?" self-glare test (explicit user trigger only):
+    /// pauses auto-brightness, alternates dark and bright patches at steady room light,
+    /// measures 3x3 webcam ROI bleed vs baseline noise, and selects a calmer live ROI.
+    func runSelfGlareCalibration() {
+        guard !isCalibratingGlare else { return }
+        isCalibratingGlare = true
+        glareTestError = nil
+
+        let wasEnabled = settings.enabled
+        stopSampling(status: "Calibrating")
+
+        glareTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.closePatchWindow()
+                self.isCalibratingGlare = false
+                if wasEnabled && !self.isSystemSleeping {
+                    self.startSamplingLoop()
+                    self.snapshot.statusMessage = "Running"
+                } else {
+                    self.snapshot.statusMessage = self.settings.enabled ? "Waiting" : "Paused"
+                }
+            }
+
+            let camStatus = await self.camera.requestAccess()
+            self.snapshot.cameraStatus = camStatus
+            guard camStatus == .ready else {
+                self.glareTestError = L("Camera access is required for the glare test.", "Для теста засветки нужен доступ к камере.")
+                return
+            }
+
+            var darkFrames: [[Double]] = []
+            var brightFrames: [[Double]] = []
+            var lockedExposure = false
+
+            do {
+                self.showPatchWindow(bright: false, stepText: L("Measuring dark baseline…", "Измеряем тёмный фон…"))
+                try await Task.sleep(nanoseconds: 700_000_000)
+                let d1 = try await self.camera.captureGrid3x3(lockExposure: true)
+                darkFrames.append(d1.grid)
+                lockedExposure = d1.exposureLocked
+
+                try await Task.sleep(nanoseconds: 450_000_000)
+                let d2 = try await self.camera.captureGrid3x3(lockExposure: true)
+                darkFrames.append(d2.grid)
+                lockedExposure = lockedExposure || d2.exposureLocked
+
+                self.showPatchWindow(bright: true, stepText: L("Measuring bright screen reflection…", "Измеряем засветку от светлого экрана…"))
+                try await Task.sleep(nanoseconds: 750_000_000)
+                let b1 = try await self.camera.captureGrid3x3(lockExposure: true)
+                brightFrames.append(b1.grid)
+
+                try await Task.sleep(nanoseconds: 450_000_000)
+                let b2 = try await self.camera.captureGrid3x3(lockExposure: true)
+                brightFrames.append(b2.grid)
+
+                let result = SelfGlareAnalyzer.evaluate(
+                    darkFrames: darkFrames,
+                    brightFrames: brightFrames,
+                    exposureLocked: lockedExposure
+                )
+                self.settings.glareCalibration = result
+                if result.outcome != .ambiguous {
+                    self.settings.activeROI = result.recommendedROI
+                    self.smoothedLuminance = nil
+                }
+            } catch {
+                if !Task.isCancelled {
+                    self.glareTestError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func cancelSelfGlareCalibration() {
+        glareTask?.cancel()
+        glareTask = nil
+        closePatchWindow()
+    }
+
+    private func showPatchWindow(bright: Bool, stepText: String) {
+        let screen = NSScreen.screens.first(where: { $0 != NSScreen.main }) ?? NSScreen.main ?? NSScreen.screens.first
+        let frame = screen?.frame ?? NSRect(x: 100, y: 100, width: 900, height: 600)
+        if patchWindow == nil {
+            let win = NSWindow(
+                contentRect: frame,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            win.level = .floating
+            win.isOpaque = true
+            win.isReleasedWhenClosed = false
+            patchWindow = win
+        }
+        guard let win = patchWindow else { return }
+        win.setFrame(frame, display: true)
+        win.backgroundColor = bright ? NSColor(white: 0.96, alpha: 1) : NSColor(white: 0.05, alpha: 1)
+
+        let label = NSTextField(labelWithString: stepText)
+        label.font = NSFont.systemFont(ofSize: 16, weight: .medium)
+        label.textColor = bright ? NSColor(white: 0.25, alpha: 1) : NSColor(white: 0.78, alpha: 1)
+        label.alignment = .center
+        label.frame = NSRect(x: 40, y: frame.height / 2 - 16, width: frame.width - 80, height: 32)
+        let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        container.addSubview(label)
+        win.contentView = container
+        win.orderFrontRegardless()
+    }
+
+    private func closePatchWindow() {
+        patchWindow?.orderOut(nil)
+        patchWindow = nil
+    }
+
     func updateSampleInterval(_ interval: Double) {
         settings.sampleInterval = interval
     }
@@ -105,11 +231,11 @@ final class AmbientDisplayController: ObservableObject {
     }
 
     private func captureSingleSample() async {
-        guard settings.enabled, !isSystemSleeping else { return }
+        guard settings.enabled, !isSystemSleeping, !isCalibratingGlare else { return }
 
         snapshot.statusMessage = "Sampling"
         do {
-            let sample = try await camera.captureOnce()
+            let sample = try await camera.captureOnce(roi: settings.activeROI)
             handle(sample)
         } catch {
             if settings.enabled, !isSystemSleeping {

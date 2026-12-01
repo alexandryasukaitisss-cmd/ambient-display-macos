@@ -1,3 +1,4 @@
+import AmbientDisplayCore
 import Combine
 import Foundation
 
@@ -28,6 +29,24 @@ final class AmbientSettings: ObservableObject {
         didSet { defaults.set(allowHDRInBrightLight, forKey: Keys.allowHDRInBrightLight) }
     }
 
+    @Published var activeROI: NormalizedROI {
+        didSet {
+            if let data = try? JSONEncoder().encode(activeROI) {
+                defaults.set(data, forKey: Keys.activeROI)
+            }
+        }
+    }
+
+    @Published var glareCalibration: SelfGlareCalibrationRecord? {
+        didSet {
+            if let glareCalibration, let data = try? JSONEncoder().encode(glareCalibration) {
+                defaults.set(data, forKey: Keys.glareCalibration)
+            } else {
+                defaults.removeObject(forKey: Keys.glareCalibration)
+            }
+        }
+    }
+
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -38,6 +57,20 @@ final class AmbientSettings: ObservableObject {
         displayName = defaults.string(forKey: Keys.displayName) ?? ""
         applyColorTemperature = defaults.object(forKey: Keys.applyColorTemperature) as? Bool ?? false
         allowHDRInBrightLight = defaults.object(forKey: Keys.allowHDRInBrightLight) as? Bool ?? false
+        if let roiData = defaults.data(forKey: Keys.activeROI),
+           let decoded = try? JSONDecoder().decode(NormalizedROI.self, from: roiData)
+        {
+            activeROI = decoded
+        } else {
+            activeROI = .defaultCenter
+        }
+        if let calData = defaults.data(forKey: Keys.glareCalibration),
+           let decoded = try? JSONDecoder().decode(SelfGlareCalibrationRecord.self, from: calData)
+        {
+            glareCalibration = decoded
+        } else {
+            glareCalibration = nil
+        }
     }
 }
 
@@ -48,4 +81,6 @@ private enum Keys {
     static let displayName = "displayName"
     static let applyColorTemperature = "applyColorTemperature"
     static let allowHDRInBrightLight = "allowHDRInBrightLight"
+    static let activeROI = "activeROI.v1"
+    static let glareCalibration = "glareCalibration.v1"
 }

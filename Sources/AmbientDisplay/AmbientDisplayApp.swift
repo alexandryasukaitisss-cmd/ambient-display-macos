@@ -91,12 +91,24 @@ struct MenuContentView: View {
             Toggle(L("HDR in direct sun", "HDR при ярком солнце"), isOn: $controller.settings.allowHDRInBrightLight)
                 .help(L("Optional. Requires a BetterDisplay-supported HDR monitor; turns off outside very bright daytime light.", "Опционально. Требуется HDR-монитор с поддержкой BetterDisplay; отключается вне яркого дневного света."))
 
-            HStack(spacing: 8) {
-                Button(L("Recalibrate base", "Перекалибровать базу")) {
+            HStack(spacing: 6) {
+                Button(L("Recalibrate base", "База")) {
                     controller.recalibrate()
                 }
                 .controlSize(.small)
+
+                Button(controller.isCalibratingGlare ? L("Testing…", "Тест…") : L("Glare test", "Тест засветки")) {
+                    controller.runSelfGlareCalibration()
+                }
+                .controlSize(.small)
+                .disabled(controller.isCalibratingGlare)
+                .help(L(
+                    "Checks whether your monitor illuminates the webcam and picks a calmer frame zone to prevent brightness pumping.",
+                    "Проверяет, не засвечивает ли сам экран веб-камеру, и выбирает спокойную зону кадра, чтобы убрать «пампинг» яркости."
+                ))
+
                 Spacer()
+
                 Picker(L("Language", "Язык"), selection: $appLanguage) {
                     ForEach(AppLanguage.allCases) { lang in
                         Text(lang.title).tag(lang.rawValue)
@@ -104,10 +116,68 @@ struct MenuContentView: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: 112)
+                .frame(width: 98)
                 .accessibilityLabel(L("Language", "Язык интерфейса"))
             }
+
+            glareCalibrationSummary
         }
+    }
+
+    @ViewBuilder
+    private var glareCalibrationSummary: some View {
+        if let err = controller.glareTestError {
+            Text(err)
+                .font(.caption2)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if let cal = controller.settings.glareCalibration {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(cal.outcome == .ambiguous ? Color.orange : Color.green)
+                    .frame(width: 6, height: 6)
+                Text(glareSummaryText(cal))
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                Button(L("Reset", "Сброс")) {
+                    controller.resetGlareCalibration()
+                }
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+    }
+
+    private func glareSummaryText(_ cal: SelfGlareCalibrationRecord) -> String {
+        let pct = String(format: "%.1f%%", cal.bestGlareDelta * 100)
+        let zone = roiZoneLabel(cal.recommendedROI)
+        switch cal.outcome {
+        case .clean:
+            let aeNote = cal.exposureLocked ? "" : L(" · auto-exposure", " · автоэкспозиция")
+            return L("Zone: \(zone) · screen bleed \(pct)\(aeNote)", "Зона: \(zone) · засветка \(pct)\(aeNote)")
+        case .reducedGlare:
+            let oldPct = String(format: "%.1f%%", cal.centerGlareDelta * 100)
+            return L("Switched to \(zone): bleed \(oldPct) → \(pct)", "Выбрана \(zone): засветка \(oldPct) → \(pct)")
+        case .ambiguous:
+            if cal.noteCode == "high_glare_everywhere" {
+                return L("High screen glare everywhere (\(pct)) — try tilting the webcam or manual brightness.", "Сильная засветка по всему кадру (\(pct)) — поверни камеру или оставь ручную яркость.")
+            }
+            return L("Ambiguous glare test (room light or auto-exposure shifted) — kept default center.", "Неоднозначный тест (сдвиг света или автоэкспозиции) — оставлен центр.")
+        }
+    }
+
+    private func roiZoneLabel(_ roi: NormalizedROI) -> String {
+        let col = roi.gridColumn ?? 1
+        let row = roi.gridRow ?? 1
+        let v = row == 0 ? L("bottom", "низ") : (row == 2 ? L("top", "верх") : L("mid", "центр"))
+        let h = col == 0 ? L("left", "лево") : (col == 2 ? L("right", "право") : L("center", "центр"))
+        if col == 1 && row == 1 { return L("center", "центр") }
+        return "\(v)-\(h)"
     }
 
     private func sliderRow(
@@ -218,7 +288,8 @@ struct MenuContentView: View {
         guard AppLanguage.current.isRussian else { return raw }
         switch raw {
         case "Paused": return "На паузе"
-        case "Active": return "Активно"
+        case "Calibrating": return "Тест засветки…"
+        case "Running", "Active": return "Активно"
         case "Waiting for camera permission": return "Ожидание доступа к камере"
         case "Camera access denied": return "Доступ к камере запрещён"
         case "Camera unavailable": return "Камера недоступна"

@@ -4,11 +4,18 @@ import CoreImage
 import Foundation
 
 final class AmbientCameraSampler: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private enum CaptureRequest {
+        case single(roi: NormalizedROI, continuation: CheckedContinuation<AmbientSample, Error>)
+        case grid3x3(continuation: CheckedContinuation<(grid: [Double], exposureLocked: Bool), Error>)
+    }
+
     private let queue = DispatchQueue(label: "io.github.ambientdisplay.Camera")
     private let context = CIContext(options: [.workingColorSpace: NSNull()])
     private var session: AVCaptureSession?
-    private var continuation: CheckedContinuation<AmbientSample, Error>?
+    private var activeDevice: AVCaptureDevice?
+    private var activeRequest: CaptureRequest?
     private var didResume = false
+    private var exposureWasLocked = false
 
     @MainActor
     func requestAccess() async -> CameraStatus {
@@ -25,10 +32,20 @@ final class AmbientCameraSampler: NSObject, AVCaptureVideoDataOutputSampleBuffer
         }
     }
 
-    func captureOnce(timeout: TimeInterval = 4) async throws -> AmbientSample {
+    func captureOnce(roi: NormalizedROI = .defaultCenter, timeout: TimeInterval = 4) async throws -> AmbientSample {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
-                self.startBurst(continuation: continuation, timeout: timeout)
+                self.startBurst(request: .single(roi: roi, continuation: continuation), lockExposure: false, timeout: timeout)
+            }
+        }
+    }
+
+    /// Captures 3x3 luminance grid from one camera frame for self-glare calibration.
+    /// Locks camera exposure when supported; never persists any camera frames.
+    func captureGrid3x3(lockExposure: Bool, timeout: TimeInterval = 4) async throws -> (grid: [Double], exposureLocked: Bool) {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                self.startBurst(request: .grid3x3(continuation: continuation), lockExposure: lockExposure, timeout: timeout)
             }
         }
     }
@@ -36,7 +53,7 @@ final class AmbientCameraSampler: NSObject, AVCaptureVideoDataOutputSampleBuffer
     func stop() {
         queue.async {
             self.stopSession()
-            self.resumeIfNeeded(with: .failure(SamplerError.cancelled))
+            self.failIfNeeded(SamplerError.cancelled)
         }
     }
 
@@ -46,23 +63,32 @@ final class AmbientCameraSampler: NSObject, AVCaptureVideoDataOutputSampleBuffer
         from connection: AVCaptureConnection
     ) {
         guard !didResume,
-              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer),
-              let sample = makeSample(from: buffer, capturedAt: Date())
-        else {
-            return
-        }
+              let request = activeRequest,
+              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer)
+        else { return }
 
-        stopSession()
-        resumeIfNeeded(with: .success(sample))
+        switch request {
+        case let .single(roi, continuation):
+            guard let sample = makeSample(from: buffer, roi: roi, capturedAt: Date()) else { return }
+            stopSession()
+            didResume = true
+            activeRequest = nil
+            continuation.resume(returning: sample)
+        case let .grid3x3(continuation):
+            guard let grid = makeGrid3x3(from: buffer) else { return }
+            let locked = exposureWasLocked
+            stopSession()
+            didResume = true
+            activeRequest = nil
+            continuation.resume(returning: (grid, locked))
+        }
     }
 
-    private func startBurst(
-        continuation: CheckedContinuation<AmbientSample, Error>,
-        timeout: TimeInterval
-    ) {
+    private func startBurst(request: CaptureRequest, lockExposure: Bool, timeout: TimeInterval) {
         stopSession()
-        self.continuation = continuation
+        activeRequest = request
         didResume = false
+        exposureWasLocked = false
 
         do {
             let session = AVCaptureSession()
@@ -72,7 +98,7 @@ final class AmbientCameraSampler: NSObject, AVCaptureVideoDataOutputSampleBuffer
 
             guard let device = AVCaptureDevice.default(for: .video) else {
                 session.commitConfiguration()
-                resumeIfNeeded(with: .failure(SamplerError.noCamera))
+                failIfNeeded(SamplerError.noCamera)
                 return
             }
 
@@ -92,38 +118,98 @@ final class AmbientCameraSampler: NSObject, AVCaptureVideoDataOutputSampleBuffer
 
             session.commitConfiguration()
             self.session = session
+            self.activeDevice = device
+
+            if lockExposure, device.isExposureModeSupported(.locked) {
+                do {
+                    try device.lockForConfiguration()
+                    device.exposureMode = .locked
+                    device.unlockForConfiguration()
+                    exposureWasLocked = true
+                } catch {
+                    exposureWasLocked = false
+                }
+            }
+
             session.startRunning()
 
             queue.asyncAfter(deadline: .now() + timeout) {
                 if !self.didResume {
                     self.stopSession()
-                    self.resumeIfNeeded(with: .failure(SamplerError.timeout))
+                    self.failIfNeeded(SamplerError.timeout)
                 }
             }
         } catch {
             stopSession()
-            resumeIfNeeded(with: .failure(error))
+            failIfNeeded(error)
         }
     }
 
     private func stopSession() {
+        if let device = activeDevice, exposureWasLocked, device.isExposureModeSupported(.continuousAutoExposure) {
+            do {
+                try device.lockForConfiguration()
+                device.exposureMode = .continuousAutoExposure
+                device.unlockForConfiguration()
+            } catch {}
+        }
+        exposureWasLocked = false
+        activeDevice = nil
         if let session, session.isRunning {
             session.stopRunning()
         }
         session = nil
     }
 
-    private func resumeIfNeeded(with result: Result<AmbientSample, Error>) {
-        guard !didResume, let continuation else { return }
+    private func failIfNeeded(_ error: Error) {
+        guard !didResume, let request = activeRequest else { return }
         didResume = true
-        self.continuation = nil
-        continuation.resume(with: result)
+        activeRequest = nil
+        switch request {
+        case let .single(_, continuation):
+            continuation.resume(throwing: error)
+        case let .grid3x3(continuation):
+            continuation.resume(throwing: error)
+        }
     }
 
-    private func makeSample(from buffer: CVPixelBuffer, capturedAt: Date) -> AmbientSample? {
+    private func makeSample(from buffer: CVPixelBuffer, roi: NormalizedROI, capturedAt: Date) -> AmbientSample? {
         let image = CIImage(cvPixelBuffer: buffer)
         let extent = image.extent
-        let crop = extent.insetBy(dx: extent.width * 0.25, dy: extent.height * 0.2)
+        let crop = CGRect(
+            x: extent.minX + extent.width * roi.x,
+            y: extent.minY + extent.height * roi.y,
+            width: max(2, extent.width * roi.width),
+            height: max(2, extent.height * roi.height)
+        ).intersection(extent)
+        guard !crop.isNull, let (r, g, b) = averageRGB(of: image, in: crop) else { return nil }
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return AmbientSample(luminance: luminance, red: r, green: g, blue: b, capturedAt: capturedAt)
+    }
+
+    private func makeGrid3x3(from buffer: CVPixelBuffer) -> [Double]? {
+        let image = CIImage(cvPixelBuffer: buffer)
+        let extent = image.extent
+        guard extent.width >= 9, extent.height >= 9 else { return nil }
+        var values: [Double] = []
+        values.reserveCapacity(9)
+        for row in 0..<3 {
+            for col in 0..<3 {
+                let roi = NormalizedROI.grid3x3(column: col, row: row)
+                let crop = CGRect(
+                    x: extent.minX + extent.width * roi.x,
+                    y: extent.minY + extent.height * roi.y,
+                    width: max(2, extent.width * roi.width),
+                    height: max(2, extent.height * roi.height)
+                ).intersection(extent)
+                guard !crop.isNull, let (r, g, b) = averageRGB(of: image, in: crop) else { return nil }
+                values.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
+            }
+        }
+        return values
+    }
+
+    private func averageRGB(of image: CIImage, in crop: CGRect) -> (Double, Double, Double)? {
         let filter = CIFilter(
             name: "CIAreaAverage",
             parameters: [
@@ -131,11 +217,7 @@ final class AmbientCameraSampler: NSObject, AVCaptureVideoDataOutputSampleBuffer
                 kCIInputExtentKey: CIVector(cgRect: crop)
             ]
         )
-
-        guard let outputImage = filter?.outputImage else {
-            return nil
-        }
-
+        guard let outputImage = filter?.outputImage else { return nil }
         var pixels = [UInt8](repeating: 0, count: 4)
         context.render(
             outputImage,
@@ -145,19 +227,7 @@ final class AmbientCameraSampler: NSObject, AVCaptureVideoDataOutputSampleBuffer
             format: .RGBA8,
             colorSpace: nil
         )
-
-        let red = Double(pixels[0]) / 255.0
-        let green = Double(pixels[1]) / 255.0
-        let blue = Double(pixels[2]) / 255.0
-        let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-        return AmbientSample(
-            luminance: luminance,
-            red: red,
-            green: green,
-            blue: blue,
-            capturedAt: capturedAt
-        )
+        return (Double(pixels[0]) / 255.0, Double(pixels[1]) / 255.0, Double(pixels[2]) / 255.0)
     }
 }
 

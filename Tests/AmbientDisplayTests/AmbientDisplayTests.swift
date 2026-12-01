@@ -114,3 +114,39 @@ import Testing
     snap.isSystemSleeping = true
     #expect(snap.menuSymbol == "moon.zzz.fill")
 }
+
+@Test func selfGlareCalibrationRejectsBlackOccludedCornerAndPicksCalmLiveROI() {
+    // Cell 0 is pitch-black occluded lens corner (0.01 -> 0.01);
+    // Cell 4 (center) sees strong monitor glare (0.30 -> 0.48);
+    // Cell 8 (top-right) sees steady room light with minimal monitor glare (0.42 -> 0.435).
+    let dark1  = [0.01, 0.30, 0.32, 0.31, 0.30, 0.33, 0.35, 0.34, 0.42]
+    let dark2  = [0.01, 0.30, 0.32, 0.31, 0.305, 0.33, 0.35, 0.34, 0.422]
+    let bright1 = [0.01, 0.45, 0.46, 0.44, 0.48, 0.47, 0.46, 0.45, 0.435]
+    let bright2 = [0.01, 0.455, 0.46, 0.445, 0.485, 0.47, 0.465, 0.45, 0.437]
+
+    let result = SelfGlareAnalyzer.evaluate(
+        darkFrames: [dark1, dark2],
+        brightFrames: [bright1, bright2],
+        exposureLocked: true
+    )
+
+    #expect(result.outcome == .reducedGlare)
+    #expect(result.recommendedROI.gridColumn == 2)
+    #expect(result.recommendedROI.gridRow == 2)
+    #expect(result.bestGlareDelta < 0.03)
+    #expect(result.centerGlareDelta > 0.15)
+}
+
+@Test func selfGlareCalibrationReportsAmbiguousWhenEveryLiveZoneReflectsScreen() {
+    let dark = Array(repeating: 0.25, count: 9)
+    let bright = Array(repeating: 0.55, count: 9)
+
+    let result = SelfGlareAnalyzer.evaluate(
+        darkFrames: [dark, dark],
+        brightFrames: [bright, bright],
+        exposureLocked: false
+    )
+
+    #expect(result.outcome == .ambiguous)
+    #expect(result.noteCode == "high_glare_everywhere")
+}
